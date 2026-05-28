@@ -1,0 +1,104 @@
+# =====================================================================
+# Priju Fancy — single-VM stack
+# Runs on Oracle Cloud Ampere A1 (ARM64). All images below have ARM builds.
+# =====================================================================
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./backend/src/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - priju
+
+  api:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      PORT: ${PORT}
+      NODE_ENV: ${NODE_ENV}
+      ADMIN_TOKEN: ${ADMIN_TOKEN}
+      CORS_ORIGIN: ${CORS_ORIGIN}
+      MAX_PRODUCTS: ${MAX_PRODUCTS}
+      OCI_NAMESPACE: ${OCI_NAMESPACE}
+      OCI_BUCKET: ${OCI_BUCKET}
+      OCI_REGION: ${OCI_REGION}
+      OCI_TENANCY_OCID: ${OCI_TENANCY_OCID}
+      OCI_USER_OCID: ${OCI_USER_OCID}
+      OCI_FINGERPRINT: ${OCI_FINGERPRINT}
+      OCI_PRIVATE_KEY_PATH: ${OCI_PRIVATE_KEY_PATH}
+      PUBLIC_IMAGE_BASE_URL: ${PUBLIC_IMAGE_BASE_URL}
+    volumes:
+      # Mount the OCI API private key read-only into the container
+      - ./secrets/oci_api_key.pem:/run/secrets/oci_api_key.pem:ro
+    networks:
+      - priju
+    # No host port published — Caddy proxies to it on the docker network
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - priju
+
+  backup:
+    build:
+      context: ./backup
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      OCI_NAMESPACE: ${OCI_NAMESPACE}
+      OCI_REGION: ${OCI_REGION}
+      OCI_BACKUP_BUCKET: ${OCI_BACKUP_BUCKET}
+      OCI_TENANCY_OCID: ${OCI_TENANCY_OCID}
+      OCI_USER_OCID: ${OCI_USER_OCID}
+      OCI_FINGERPRINT: ${OCI_FINGERPRINT}
+      OCI_PRIVATE_KEY_PATH: ${OCI_PRIVATE_KEY_PATH}
+      BACKUP_CRON: ${BACKUP_CRON}
+      BACKUP_RETAIN_DAYS: ${BACKUP_RETAIN_DAYS}
+    volumes:
+      - ./secrets/oci_api_key.pem:/run/secrets/oci_api_key.pem:ro
+    networks:
+      - priju
+
+volumes:
+  postgres-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  priju:
+    driver: bridge

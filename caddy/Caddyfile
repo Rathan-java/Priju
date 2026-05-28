@@ -1,0 +1,24 @@
+# Caddy auto-renews Let's Encrypt certs for {$DOMAIN}.
+# Make sure ports 80 and 443 are open in both the OCI VCN security list
+# AND in the VM's iptables (Oracle Ubuntu blocks them by default).
+
+{$DOMAIN} {
+	encode zstd gzip
+	tls {$ACME_EMAIL}
+
+	# Proxy everything to the API container on the internal docker network.
+	reverse_proxy api:4000
+
+	# Basic security headers
+	header {
+		Strict-Transport-Security "max-age=31536000;"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer-when-downgrade"
+		-Server
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
